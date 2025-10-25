@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Export BalancedBite Database</title>
+    <script src="https://cdn.jsdelivr.net/npm/sql.js@1.10.2/dist/sql-wasm.js"></script>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            max-width: 800px;
+            margin: 50px auto;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            margin-top: 0;
+        }
+        button {
+            background: #4CAF50;
+            color: white;
+            padding: 12px 24px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 16px;
+            margin: 5px;
+        }
+        button:hover {
+            background: #45a049;
+        }
+        .output {
+            margin-top: 20px;
+            padding: 15px;
+            background: #f9f9f9;
+            border-left: 4px solid #4CAF50;
+            border-radius: 4px;
+            font-family: 'Courier New', monospace;
+            font-size: 14px;
+            display: none;
+        }
+        .success {
+            color: #4CAF50;
+        }
+        .error {
+            color: #f44336;
+            border-left-color: #f44336;
+        }
+        .info {
+            color: #2196F3;
+        }
+        code {
+            background: #f0f0f0;
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-family: 'Courier New', monospace;
+        }
+        ol {
+            line-height: 1.8;
+        }
+        .buttons {
+            margin: 20px 0;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🗄️ Export BalancedBite Database</h1>
+
+        <p>Export your BalancedBite web database to a SQLite file that you can open with the <code>sqlite3</code> command.</p>
+
+        <h2>📋 Instructions:</h2>
+        <ol>
+            <li>Make sure your BalancedBite Flutter app is running in Chrome</li>
+            <li>Click one of the buttons below to export</li>
+            <li>The file will download to your Downloads folder</li>
+            <li>Open terminal and run: <code>sqlite3 ~/Downloads/balanced_bite.db</code></li>
+        </ol>
+
+        <div class="buttons">
+            <button onclick="exportToSQLite()">📤 Export to SQLite (.db)</button>
+            <button onclick="exportToJSON()">📄 Export to JSON</button>
+            <button onclick="viewData()">👁️ View Data</button>
+        </div>
+
+        <div id="output" class="output"></div>
+    </div>
+
+    <script>
+        // Export to SQLite database file
+        async function exportToSQLite() {
+            const output = document.getElementById('output');
+            output.style.display = 'block';
+            output.className = 'output';
+            output.innerHTML = '⏳ Exporting to SQLite database...';
+
+            try {
+                // Initialize SQL.js
+                const SQL = await initSqlJs({
+                    locateFile: file => `https://cdn.jsdelivr.net/npm/sql.js@1.10.2/${file}`
+                });
+
+                // Create a new SQLite database
+                const db = new SQL.Database();
+
+                // Create schema
+                db.run(`
+                    CREATE TABLE favorites (
+                        id TEXT PRIMARY KEY,
+                        recipeId TEXT NOT NULL,
+                        createdAt TEXT NOT NULL,
+                        UNIQUE(recipeId)
+                    )
+                `);
+                db.run(`CREATE INDEX idx_favorites_recipeId ON favorites(recipeId)`);
+
+                db.run(`
+                    CREATE TABLE meal_plans (
+                        id TEXT PRIMARY KEY,
+                        date TEXT NOT NULL UNIQUE,
+                        breakfast TEXT,
+                        lunch TEXT,
+                        dinner TEXT,
+                        snack TEXT
+                    )
+                `);
+                db.run(`CREATE INDEX idx_meal_plans_date ON meal_plans(date)`);
+
+                db.run(`
+                    CREATE TABLE grocery_items (
+                        id TEXT PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        isChecked INTEGER NOT NULL DEFAULT 0,
+                        CHECK(isChecked IN (0, 1))
+                    )
+                `);
+                db.run(`CREATE INDEX idx_grocery_items_checked ON grocery_items(isChecked)`);
+
+                output.innerHTML += '<br>✅ Database schema created';
+
+                // Get data from IndexedDB
+                const dbData = await getIndexedDBData();
+                output.innerHTML += '<br>✅ Retrieved data from IndexedDB';
+
+                let totalRecords = 0;
+
+                // Insert favorites
+                if (dbData.favorites && dbData.favorites.length > 0) {
+                    const stmt = db.prepare('INSERT INTO favorites (id, recipeId, createdAt) VALUES (?, ?, ?)');
+                    dbData.favorites.forEach(fav => {
+                        stmt.run([fav.id, fav.recipeId, fav.createdAt]);
+                        totalRecords++;
+                    });
+                    stmt.free();
+                    output.innerHTML += `<br>✅ Inserted ${dbData.favorites.length} favorites`;
+                }
+
+                // Insert meal plans
+                if (dbData.meal_plans && dbData.meal_plans.length > 0) {
+                    const stmt = db.prepare('INSERT INTO meal_plans (id, date, breakfast, lunch, dinner, snack) VALUES (?, ?, ?, ?, ?, ?)');
+                    dbData.meal_plans.forEach(plan => {
+                        stmt.run([plan.id, plan.date, plan.breakfast, plan.lunch, plan.dinner, plan.snack]);
+                        totalRecords++;
+                    });
+                    stmt.free();
+                    output.innerHTML += `<br>✅ Inserted ${dbData.meal_plans.length} meal plans`;
+                }
+
+                // Insert grocery items
+                if (dbData.grocery_items && dbData.grocery_items.length > 0) {
+                    const stmt = db.prepare('INSERT INTO grocery_items (id, name, isChecked) VALUES (?, ?, ?)');
+                    dbData.grocery_items.forEach(item => {
+                        stmt.run([item.id, item.name, item.isChecked]);
+                        totalRecords++;
+                    });
+                    stmt.free();
+                    output.innerHTML += `<br>✅ Inserted ${dbData.grocery_items.length} grocery items`;
+                }
+
+                // Export to file
+                const data = db.export();
+                const buffer = new Uint8Array(data);
+                const blob = new Blob([buffer], { type: 'application/x-sqlite3' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'balanced_bite.db';
+                a.click();
+
+                output.className = 'output success';
+                output.innerHTML += '<br><br>✅ <strong>Export complete!</strong> File downloaded to Downloads folder.';
+                output.innerHTML += `<br><br>📊 Total records exported: ${totalRecords}`;
+                output.innerHTML += '<br><br>📋 <strong>Next step:</strong><br>Open Terminal and run:<br><code>sqlite3 ~/Downloads/balanced_bite.db</code>';
+                output.innerHTML += '<br><br>Then try:<br><code>.tables</code><br><code>.schema</code><br><code>SELECT * FROM favorites;</code>';
+
+                db.close();
+
+            } catch (error) {
+                output.className = 'output error';
+                output.innerHTML = `❌ <strong>Error:</strong> ${error.message}<br><br>Make sure your Flutter app is running first!`;
+                console.error(error);
+            }
+        }
+
+        // Export to JSON
+        async function exportToJSON() {
+            const output = document.getElementById('output');
+            output.style.display = 'block';
+            output.className = 'output';
+            output.innerHTML = '⏳ Exporting to JSON...';
+
+            try {
+                const dbData = await getIndexedDBData();
+
+                const json = JSON.stringify(dbData, null, 2);
+                const blob = new Blob([json], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'balanced_bite_export.json';
+                a.click();
+
+                const totalRecords = (dbData.favorites?.length || 0) +
+                                    (dbData.meal_plans?.length || 0) +
+                                    (dbData.grocery_items?.length || 0);
+
+                output.className = 'output success';
+                output.innerHTML = '✅ <strong>JSON export complete!</strong><br><br>';
+                output.innerHTML += `📊 Exported:<br>`;
+                output.innerHTML += `- ${dbData.favorites?.length || 0} favorites<br>`;
+                output.innerHTML += `- ${dbData.meal_plans?.length || 0} meal plans<br>`;
+                output.innerHTML += `- ${dbData.grocery_items?.length || 0} grocery items<br>`;
+                output.innerHTML += `<br>Total: ${totalRecords} records`;
+
+            } catch (error) {
+                output.className = 'output error';
+                output.innerHTML = `❌ <strong>Error:</strong> ${error.message}<br><br>Make sure your Flutter app is running first!`;
+                console.error(error);
+            }
+        }
+
+        // View data in browser
+        async function viewData() {
+            const output = document.getElementById('output');
+            output.style.display = 'block';
+            output.className = 'output info';
+            output.innerHTML = '⏳ Loading data...';
+
+            try {
+                const dbData = await getIndexedDBData();
+
+                let html = '<strong>📊 Database Contents:</strong><br><br>';
+
+                // Favorites
+                html += `<strong>❤️ Favorites (${dbData.favorites?.length || 0}):</strong><br>`;
+                if (dbData.favorites && dbData.favorites.length > 0) {
+                    dbData.favorites.forEach(fav => {
+                        html += `- ${fav.recipeId} (${fav.createdAt})<br>`;
+                    });
+                } else {
+                    html += '<em>No favorites yet</em><br>';
+                }
+
+                html += '<br>';
+
+                // Meal Plans
+                html += `<strong>📅 Meal Plans (${dbData.meal_plans?.length || 0}):</strong><br>`;
+                if (dbData.meal_plans && dbData.meal_plans.length > 0) {
+                    dbData.meal_plans.forEach(plan => {
+                        html += `- ${plan.date}: B:${plan.breakfast||'--'} L:${plan.lunch||'--'} D:${plan.dinner||'--'} S:${plan.snack||'--'}<br>`;
+                    });
+                } else {
+                    html += '<em>No meal plans yet</em><br>';
+                }
+
+                html += '<br>';
+
+                // Grocery Items
+                html += `<strong>🛒 Grocery Items (${dbData.grocery_items?.length || 0}):</strong><br>`;
+                if (dbData.grocery_items && dbData.grocery_items.length > 0) {
+                    dbData.grocery_items.forEach(item => {
+                        const checked = item.isChecked ? '✓' : '○';
+                        html += `${checked} ${item.name}<br>`;
+                    });
+                } else {
+                    html += '<em>No grocery items yet</em><br>';
+                }
+
+                output.innerHTML = html;
+
+            } catch (error) {
+                output.className = 'output error';
+                output.innerHTML = `❌ <strong>Error:</strong> ${error.message}<br><br>Make sure your Flutter app is running first!`;
+                console.error(error);
+            }
+        }
+
+        // Get data from IndexedDB
+        async function getIndexedDBData() {
+            return new Promise((resolve, reject) => {
+                const dbNames = ['/balanced_bite.db', 'balanced_bite.db', 'sqflite'];
+                let foundDB = false;
+
+                const tryOpen = (index) => {
+                    if (index >= dbNames.length) {
+                        if (!foundDB) {
+                            reject(new Error('Database not found. Make sure the Flutter app is running.'));
+                        }
+                        return;
+                    }
+
+                    const dbName = dbNames[index];
+                    const request = indexedDB.open(dbName);
+
+                    request.onsuccess = (event) => {
+                        const db = event.target.result;
+                        const tables = Array.from(db.objectStoreNames);
+
+                        if (tables.length === 0) {
+                            db.close();
+                            tryOpen(index + 1);
+                            return;
+                        }
+
+                        foundDB = true;
+                        const result = {};
+                        let completed = 0;
+
+                        tables.forEach(tableName => {
+                            const tx = db.transaction([tableName], 'readonly');
+                            const store = tx.objectStore(tableName);
+                            const getAllReq = store.getAll();
+
+                            getAllReq.onsuccess = () => {
+                                result[tableName] = getAllReq.result;
+                                completed++;
+
+                                if (completed === tables.length) {
+                                    db.close();
+                                    resolve(result);
+                                }
+                            };
+
+                            getAllReq.onerror = () => {
+                                db.close();
+                                reject(new Error(`Error reading table: ${tableName}`));
+                            };
+                        });
+                    };
+
+                    request.onerror = () => {
+                        tryOpen(index + 1);
+                    };
+                };
+
+                tryOpen(0);
+            });
+        }
+
+        // Auto-load on page load
+        window.addEventListener('load', () => {
+            console.log('🗄️ Export tool ready!');
+            console.log('Click a button above to export your database.');
+        });
+    </script>
+</body>
+</html>
